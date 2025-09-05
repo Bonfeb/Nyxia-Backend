@@ -57,33 +57,29 @@ class DirectChatView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        # Get all direct chats where the user is either user1 or user2
-        direct_chats = DirectChat.objects.filter(
-            Q(user1=request.user) | Q(user2=request.user)
-        )
-        
-        # Annotate with the timestamp of the last message
-        last_message_subquery = Message.objects.filter(
-            Q(chat=OuterRef('id')) | Q(group_chat=OuterRef('id'))
-        ).order_by('-timestamp').values('timestamp')[:1]
-        
-        direct_chats = direct_chats.annotate(
-            last_message_time=Subquery(last_message_subquery)
-        )
-        
-        # Order by last message time (descending), then by updated_at
-        direct_chats = direct_chats.order_by(
-            '-last_message_time', 
-            '-updated_at'
-        )
-        
-        serializer = DirectChatSerializer(
-            direct_chats, 
-            many=True, 
-            context={'request': request}
-        )
-        
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        try:
+            # Get all direct chats where the user is either user1 or user2
+            direct_chats = DirectChat.objects.filter(
+                Q(user1=request.user) | Q(user2=request.user)
+            )
+            
+            # Annotate with the timestamp of the last message
+            last_message_subquery = Message.objects.filter(
+                chat=OuterRef('id')
+            ).order_by('-timestamp')
+            
+            direct_chats = direct_chats.annotate(
+                last_message_time=Subquery(last_message_subquery.values('timestamp')[:1])
+            ).order_by('-last_message_time', '-updated_at')
+            
+            serializer = DirectChatSerializer(
+                direct_chats, 
+                many=True, 
+                context={'request': request}
+            )
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response( {'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR )
 
     def post(self, request):
         other_user_id = request.data.get('user_id')
@@ -122,26 +118,57 @@ class DirectChatView(APIView):
 class GroupChatView(APIView):
     permission_classes = [IsAuthenticated]
 
+    def get(self, request):
+        try:
+        # Fetch all group chats where the user is a member
+            group_chats = GroupChat.objects.filter(members=request.user)
+
+            # Subquery to fetch the last message timestamp for each group
+            last_message_subquery = Message.objects.filter(
+                group_chat=OuterRef('id')
+            ).order_by('-timestamp')
+
+            group_chats = group_chats.annotate(
+                last_message_time=Subquery(last_message_subquery.values('timestamp')[:1])
+            ).order_by("-last_message_time", "-updated_at")
+
+            serializer = GroupChatSerializer(
+                group_chats, many=True, 
+                context={"request": request}
+            )
+
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response(
+                {'error': str(e)}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
     def post(self, request):
-        name = request.data.get('name')
-        user_ids = request.data.get('created_at', [])
+        name = request.data.get("name")
+        user_ids = request.data.get("user_ids", [])
 
         if not name:
-            return Response({'error': 'Group name is required'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Group name is required"}, status=status.HTTP_400_BAD_REQUEST)
 
+        # Ensure creator is included in members
         if request.user.id not in user_ids:
             user_ids.append(request.user.id)
 
         users = User.objects.filter(id__in=user_ids)
-        if users.count() < 3:
-            return Response({'error': 'Group chat must have at least 2 members'}, status=status.HTTP_400_BAD_REQUEST)
 
-        chat = GroupChat.objects.create(chat_type='group', name=name)
-        chat.created_at.set(users)
-        chat.save()
+        if users.count() < 2:
+            return Response({"error": "Group chat must have at least 2 members"}, status=status.HTTP_400_BAD_REQUEST)
 
-        serializer = GroupChatSerializer(chat, context={'request': request})
-        return Response(serializer.data)
+        # Create group chat and assign admin
+        chat = GroupChat.objects.create(
+            name=name,
+            admin=request.user,
+        )
+        chat.members.set(users)
+
+        serializer = GroupChatSerializer(chat, context={"request": request})
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 class MessageView(APIView):
     permission_classes = [IsAuthenticated]

@@ -1,6 +1,7 @@
 from django.db import models
 from django.contrib.auth.models import AbstractUser
 from django.conf import settings
+from django.core.exceptions import ValidationError
 import uuid
 
 # Custom User model extending AbstractUser
@@ -19,7 +20,9 @@ class DirectChat(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     
     class Meta:
-        unique_together = ['user1', 'user2']
+        constraints = [
+            models.UniqueConstraint(fields=['user1', 'user2'], name='unique_direct_chat')
+        ]
     
     def __str__(self):
         return f"{self.user1.username} - {self.user2.username}"
@@ -61,6 +64,12 @@ class Message(models.Model):
     
     class Meta:
         ordering = ['timestamp']
+
+    def clean(self):
+        if self.message_type == 'direct' and not self.chat:
+            raise ValidationError("Direct messages must have a chat reference")
+        if self.message_type == 'group' and not self.group_chat:
+            raise ValidationError("Group messages must have a group_chat reference")
     
     def save(self, *args, **kwargs):
         # Ensure only one chat type is set

@@ -69,7 +69,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 return self.scope['user'] in [chat.user1, chat.user2]
             else:
                 chat = GroupChat.objects.get(id=self.chat_id)
-                return chat.participants.filter(id=self.scope['user'].id).exists()
+                return chat.members.filter(id=self.scope['user'].id).exists()
         except (DirectChat.DoesNotExist, GroupChat.DoesNotExist):
             return False
     
